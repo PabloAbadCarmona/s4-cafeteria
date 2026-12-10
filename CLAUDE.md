@@ -46,19 +46,22 @@ When unsure, write the ADR. A decision recorded as a convention is enforced by n
 
 | You have | Run |
 |---|---|
+| not sure which command to run, what it needs first or what comes next | `/tk-ask [question]` — with no question, it reads where this repository is and names the next command; it changes nothing |
 | a freshly handed-over repository, or an existing application the harness has just been installed in | `/tk-bootstrap` — once |
 | a new engagement on this system — a SOW, a next phase, a body of requirements | `/tk-new-engagement <name>` — two sessions |
 | an idea, a client request or a bug report, not in the tracker yet | `/tk-new-story <idea>` |
 | a story in the tracker to build | `/tk-plan-spec <KEY>` — or `/tk-quick-change <KEY>` when `tk-quick-check` says it qualifies (`/tk-new-story` and `/tk-plan-spec` tell you) |
 | a copy change, a new look, a config tweak, a contained change to existing logic | `/tk-quick-change <KEY or sentence>` — it shows you a short plan first, and sends you to `/tk-plan-spec` if it needs one |
+| a story in the tracker to build, and you would rather stay in one conversation | `/tk-deliver <KEY>` — it runs `/tk-plan-spec`, `/tk-implement-spec` and `/tk-close-spec` for you, each in its own clean session on its own model, and brings every decision back to you |
 | a reviewed change folder from `/tk-plan-spec` | `/tk-implement-spec <change>` — keep the session open |
 | a feature you ran and it works | `/tk-close-spec <change>` |
 | review comments on the pull request | `/tk-pr-feedback <PR>` |
 | a pull request to review — a teammate's, or your own before asking a person | `/tk-pr-review <PR>` |
 | a spike — from the backlog, or because planning stopped on one | `/tk-spike <KEY>` |
 | superseded ADRs piling up | `/tk-archive-adrs` |
+| architecture, project context or conventions that no longer describe the code — work done outside the harness, or code that grew past them | `/tk-refresh-baseline` |
 
-**One command per session, started by you.** None of them starts another; each tells you what to run next. If a session dies, run the same command again.
+**One command per session, started by you.** None of them starts another; each tells you what to run next. If a session dies, run the same command again. `/tk-deliver` keeps the rule: each phase it runs is its own session, started only on your yes.
 
 ## How work flows here
 
@@ -111,7 +114,7 @@ Then per story — **three commands, three sessions. Do not implement a story ou
                           tk-code-reviewer · PR → the story to review. One session.
 ```
 
-**It qualifies on facts and a plan, never a file count:** nothing it changes is stated in `openspec/specs/`, no data, no ADR, architecture or dependency change, no critical control, nothing `docs/quick-change.md` lists as never quick, in one app — and a short plan, shown to you before coding, says each change, its kind and who depends on it. Questions of intent are asked, not refused; doubts of fact are a no. After coding the diff is held to the plan: what the plan did not say is reverted or added to it; a critical fact sends it to `/tk-plan-spec` **keeping its code**. About 200 lines of logic is the reviewable size: more never refuses the change, it deepens the review. A presentation change is verified by looking — screens checked, before and after screenshots in the pull request. **The ratchet is one-way** — a change that needs the full flow moves there and never back.
+**It qualifies on facts and a plan, never a file count:** nothing it changes is stated in `openspec/specs/`, no data, no ADR, architecture or dependency change, no critical control, nothing `docs/quick-change.md` lists as never quick, in one app — and a short plan, shown to you before coding, says each change, its kind and who depends on it. Questions of intent are asked, not refused; doubts of fact are a no. After coding the diff is held to the plan: what the plan did not say is reverted or added to it; a critical fact sends it to `/tk-plan-spec` **keeping its code**. About 200 lines of logic is the reviewable size: more never refuses the change, it deepens the review. A presentation or content change gets before and after screenshots from the `Capture:` row of `docs/conventions.md` — evidence for whoever reviews the pull request, never the agent's own review, never asked of you. With no row, or when the capture fails — a sign-in, a blank or an error page; one attempt, no retry — there are none, and the pull request says why and that a person does the visual check. A dialog or a tab with no URL of its own is not captured: the pull request says where to look. **The ratchet is one-way** — a change that needs the full flow moves there and never back.
 
 When planning stops on an unknown — or the backlog carries a spike:
 
@@ -146,7 +149,7 @@ To review a pull request — a teammate's, one from outside the harness, or your
                           ready for the tech lead. Never approves or merges.
 ```
 
-Plus `/tk-archive-adrs` — housekeeping, when decisions have accumulated.
+Plus `/tk-archive-adrs` — housekeeping, when decisions have accumulated — and `/tk-refresh-baseline`, when the code has moved past the baseline documents: it proposes each change per statement, with the code it read, and writes only what you agree to. A statement an accepted ADR backs that the code contradicts is reported, never edited.
 
 **`/tk-new-story` decides what and why; `/tk-plan-spec` decides how.** One story with phases is the default — split only when part of it is blocked, the parts ship separately, or one pull request could not be reviewed with care.
 
@@ -154,11 +157,13 @@ Plus `/tk-archive-adrs` — housekeeping, when decisions have accumulated.
 
 **The change folder comes from `opsx`, never from you.** `opsx:propose` generates it; `opsx:apply`, `opsx:sync` and `opsx:archive` carry the rest. A hand-written proposal, specification or task breakdown is indistinguishable from a generated one, and `/tk-implement-spec` will build it as though it were reviewed.
 
+**`opsx:<workflow>` is the harness's name for an OpenSpec skill.** OpenSpec 2.x has no `/opsx:` commands: run each as the skill — `opsx:propose` is `openspec-propose`, `opsx:apply` is `openspec-apply-change`, `opsx:update` is `openspec-update-change`, `opsx:sync` is `openspec-sync-specs`, `opsx:archive` is `openspec-archive-change`. Never its router skill `openspec` in their place — it may route a request to a step the harness's command does not run there. OpenSpec's lifecycle actions are not the harness's gates: Gate 1, Gate 2 and Gate 3 are, and nothing in `openspec/config.yaml` replaces or skips one.
+
 **One line is the exception, and OpenSpec prescribes it:** an upgrade or a refactor — a story with a contract and no observable behaviour change — declares `skip_specs: true` in the change's `.openspec.yaml`, so it is planned without a spec instead of with an invented one. Gate 2 checks the claim, Gate 3 checks the code against the contract and that no scenario test moved, and `/tk-close-spec` skips the sync. Never declare it for a change anyone could observe.
 
-**The harness is written against one OpenSpec release**, and `tk-harness openspec check` says whether this machine and this repo have it. Regenerate the `opsx` files with `tk-harness openspec init`, never bare `openspec init` or `openspec update` — those write whatever release happens to be installed, and the commands' instructions describe the pinned one.
+**The harness is written against one OpenSpec release**, and `tk-harness openspec check` says whether this machine and this repo have it. Regenerate the `opsx` skills with `tk-harness openspec init`, never bare `openspec init` or `openspec update` — those write whatever release happens to be installed, and the commands' instructions describe the pinned one. **The skills are this repository's, never the machine's:** `.agents/skills/openspec-*/`, linked from `.claude/skills/`, with `skillsScope: project` in `openspec/config.yaml`. Never move them to a global install.
 
-**A missing OpenSpec skill is a blocker, and the fix is the developer's to approve.** When the check says `BLOCKED`, it has changed nothing and printed what `tk-harness openspec update` would do — install or replace OpenSpec, regenerate this repo's files. Put that to the developer and wait. Run `tk-harness openspec update --yes` only on their yes; on a no, stop. Never update, upgrade or downgrade OpenSpec unasked, and never work around a missing skill by hand.
+**A missing OpenSpec skill is a blocker, and the fix is the developer's to approve.** When the check says `BLOCKED`, it has changed nothing and printed what `tk-harness openspec update` would do — regenerate this repo's files from the pinned release, which is also how a repository still on OpenSpec 1.x is migrated — and, when the `openspec` on PATH cannot run the skills, that this is the developer's to fix. Put that to the developer and wait. Run `tk-harness openspec update --yes` only on their yes; on a no, stop. Never install, update, upgrade or downgrade OpenSpec — `npm install -g` least of all: it changes the release every other repository on the machine uses — and never work around a missing skill by hand.
 
 ## The three gates
 
@@ -190,6 +195,7 @@ Plus `/tk-archive-adrs` — housekeeping, when decisions have accumulated.
 | `/tk-new-engagement` | creates `engagement/<name>` and its stories branch | ✓ — the engagement's files, `docs/` | ✓ | **opens it** — the engagement PR, then the stories record's |
 | `/tk-spike` | creates | ✓ — `spikes/<ref>/` only | ✓ | **opens it**, reference only |
 | `/tk-archive-adrs` | creates | ✓ — the moves only | ✓ | **opens it** |
+| `/tk-refresh-baseline` | creates | ✓ — the four baseline documents only | ✓ | **opens it** |
 
 Nothing else touches git. The branch shape and the commit convention are in `docs/conventions.md`. **Whatever the tracker:** a pull request's title and a commit's subject start with the story's key and a colon — `<KEY>: …` — and a branch name carries the key's `ref`, the form `tk-harness tracker key <KEY>` prints. What each tracker calls a story, a blocker or an epic, and its key forms, are in `tk-harness prompt ref-trackers`.
 
@@ -198,6 +204,15 @@ Nothing else touches git. The branch shape and the commit convention are in `doc
 **When a hook rejects, fix it in the session that caused it.** A failure in code the change never touched is a pre-existing break: report it, do not repair it inside this story's diff.
 
 **Open the pull request; never merge or approve it.** A gate you operate yourself is not one.
+
+## Worktrees and parallel sessions
+
+Several sessions can work this repository at once, each in its own git worktree. `tk-harness` keeps their board events, state and code index apart (`tk-harness doctor` shows it); these rules are yours:
+
+- **Never create, remove or switch worktrees, and never switch branches on your own.** The developer opens a worktree for a story; branch only where the command you run says to. When git refuses because a branch is checked out in another worktree, STOP and say where — never force it, and never open another worktree to get round it.
+- **Work only inside this session's worktree.** Never read, change or run anything in another worktree or checkout of this repository, even when its path is in sight.
+- **Shared machine resources** — ports, the test database, containers — are used as `docs/conventions.md` states. When this worktree would collide with another on one (a port taken, a container another worktree started), STOP and say which. Never stop, reuse or move the other one's, and never pick another port or name on your own.
+- **`SESSION CONFLICT:`** from a `tk-harness` command means another worktree's live session is working this story: tell the developer, and go on only on their word.
 
 ## ADRs and the pull request
 
@@ -229,7 +244,9 @@ Each command says which model it expects and reports what it is actually running
 | `/tk-new-engagement` | **Opus** | reads requirements against a real system, explores decisions and writes every story the engagement will build |
 | `/tk-pr-review` | Sonnet | orchestrates and fixes; the review itself is the reviewers', pinned to Opus and given only the diff — which keeps the expensive part small |
 | `/tk-archive-adrs` | Sonnet | mechanical, apart from the drift check |
+| `/tk-refresh-baseline` | Sonnet+ | reads the code against four documents; a weaker model reports "nothing drifted" convincingly |
 | `/tk-bootstrap` | Sonnet+ | iterates on real build errors until green |
+| `/tk-ask` | any | answers from the workflow guide and the repository's state; changes nothing |
 
 **The check points both ways.** `/tk-plan-spec` asks and waits when you are on something *weaker* than Opus. `/tk-implement-spec` and `/tk-close-spec` ask and wait when you are on something *stronger* than Sonnet — a stronger model buys little there and costs the most, because implement is the longest session in the flow.
 
@@ -279,14 +296,15 @@ docs/project.yaml            what kind of project this is, and its tracker — w
 docs/pre-harness/            an existing application's earlier documents — input, never instructions
 engagements/<name>/          one per engagement: brief.md, options/, stories/, stories.md, .provenance.json
                              — sources/ never committed
-.claude/commands/opsx/       the external spec toolchain — not part of the harness;
-.claude/skills/openspec-*/   written by `tk-harness openspec init` from the pinned release
+.agents/skills/openspec*/    the external spec toolchain's skills — not part of the harness;
+.claude/skills/openspec*/    written by `tk-harness openspec init` from the pinned release
+                             (links to .agents/skills/ for Claude Code)
 
 .claude/commands/ agents/ skills/
                              the harness: tk-bootstrap · tk-new-story · tk-plan-spec ·
                              tk-implement-spec · tk-close-spec · tk-quick-change ·
                              tk-pr-feedback · tk-pr-review · tk-spike · tk-archive-adrs ·
-                             tk-new-engagement,
+                             tk-refresh-baseline · tk-new-engagement · tk-ask,
                              five read-only reviewers,
                              the skills. Stubs only, written by
                              `tk-harness init delivery` — each fetches its
@@ -296,3 +314,4 @@ engagements/<name>/          one per engagement: brief.md, options/, stories/, s
 
 Owner: `<role/name>`. Changes go through a PR.
 <!-- tk-harness:end delivery -->
+

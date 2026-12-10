@@ -1,0 +1,288 @@
+# tk-implement — Forge's quick-change executor (ADR-117, ADR-118 and ADR-119 of the platform).
+#
+# Forge dispatches this workflow, one job per phase of a quick change: `plan` (the quick plan, published
+# for a person to approve), `change` (the change, its focused tests, the review, the commit), `resume`
+# (after an answer in Forge) and `fix` (a failure of your CI the change caused). Nobody runs it by hand,
+# and it never waits for a person: a question or a plan to approve ends the job, and Forge dispatches
+# the next one. Forge opens the pull request; a person of the team reviews and merges it.
+#
+# Written once by `tk-harness init delivery`: from now on this file is the project's, reviewed in a pull
+# request like any other. Forge runs it only from the default branch (the job's OIDC token names this
+# file on it), so whoever can change it there decides what the job runs — keep it under branch
+# protection. Forge says what it still needs when the executor is enabled for the repository.
+#
+# Before Forge can run it, set in the repository's (or the organization's) Actions settings — Forge's
+# activation screen shows the values:
+# - variable TK_FORGE_API_URL        Forge's API address; also the audience of the job's OIDC token
+# - variable TK_HARNESS_API_URL      the harness API's address, where the CLI and the prompts come from
+# - variable TK_FORGE_OIDC_AUDIENCE  optional: only when Forge names an audience other than its API's address
+# - secret   ANTHROPIC_API_KEY       the model's key — your organization's own, from an Anthropic workspace
+#                                    with a spending cap (ADR-119)
+#
+# What the job keeps apart — keep it so when you adapt the preparation below:
+# - Only `workflow_dispatch`, with identifiers only: a push or a pull request from outside never starts it.
+# - The GITHUB_TOKEN reads (`contents: read`) and asks for the OIDC token (`id-token: write`), nothing
+#   else. The branch is pushed with a token of the GitHub App that Forge mints for this repository and
+#   this job, given only to the step that pushes.
+# - Every action pinned by its commit and Claude Code by version. The harness CLI is not pinned: the
+#   harness API serves exactly one CLI — the one built with today's prompts — to the job's session, over
+#   TLS, with its sha256 in a header checked here; a pinned version would be refused after every
+#   harness release, and the CLI and the prompts it fetches must be the same release anyway.
+# - The repository's code — installs, builds, tests, scripts — never runs as the runner's user, which
+#   has `sudo`: it runs as `tk-agent`, a user this job creates, with no `sudo`, no credential and only
+#   the variables the command hook lists (`tk-harness ci hook` — in the CLI, so a fix to it reaches
+#   every repository with the next CLI release, not only the ones that copy a file again).
+# - ANTHROPIC_API_KEY reaches only the step that runs Claude Code. Every command the agent runs goes
+#   through the hook, which judges it against the executor's policy (the commands docs/conventions.md
+#   declares, the git the quick lane uses, never a push) and rewrites it to
+#   `sudo -n -u tk-agent /usr/bin/env -i <the hook's list>`: it never inherits the key and, as another
+#   user, cannot read Claude Code's /proc/<pid>/environ. `tk-harness` alone runs as the runner's user,
+#   under `env -i` with only the job's session. No OS sandbox.
+# - The log never shows a prompt, a plan, a card, the conversation or a secret: the phase, the outcome,
+#   the branch and the cost. The detail goes to Forge; the transcript is never uploaded.
+#
+# `tk-harness ci …` is the harness CLI's executor mode. Its contract — what each subcommand reads,
+# writes and sends — is in the harness's docs/delivery-harness.md, "The quick lane in Forge's executor".
+
+name: tk-implement
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: Forge's id of this job — Forge dispatches it; never run it by hand
+        required: true
+        type: string
+      phase:
+        description: The phase Forge dispatched
+        required: true
+        type: choice
+        options: [plan, change, resume, fix]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: tk-implement-${{ github.event.inputs.job }}
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Forge's API and the harness API. Forge shows both when the executor is enabled; set them as
+      # repository or organization variables. The OIDC token is asked for Forge's API as its audience.
+      FORGE_API_URL: ${{ vars.TK_FORGE_API_URL }}
+      TKH_API_URL: ${{ vars.TK_HARNESS_API_URL }}
+      # Only when Forge names an audience other than its API's address (the CLI reads the same variable).
+      TKH_CI_OIDC_AUDIENCE: ${{ vars.TK_FORGE_OIDC_AUDIENCE }}
+      # Pinned. A newer one comes in a pull request that changes this line. (The harness CLI is not:
+      # see the header.)
+      CLAUDE_CODE_VERSION: "2.1.332"
+      # The job's own folder, outside the checkout: the claim, the plugin, the hook's allow file, the scratch folder.
+      TKI: ${{ github.workspace }}/../.tk-implement
+      AGENT_USER: tk-agent
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false   # no token left in .git/config for the code that runs later
+          fetch-depth: 0               # origin/<every branch>: a resume or a fix continues on its branch
+
+      # Before any code of the repository runs (ADR-118): the claim is single-use, so an install
+      # script that ran first could not take the job. Only curl and jq, which the runner image has.
+      - name: Claim the job in Forge
+        env:
+          JOB_ID: ${{ github.event.inputs.job }}
+          PHASE: ${{ github.event.inputs.phase }}
+        run: |
+          set -euo pipefail
+          [[ "$JOB_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || { echo "::error::not a Forge job id"; exit 1; }
+          [[ -n "$FORGE_API_URL" && -n "$TKH_API_URL" ]] || { echo "::error::set the variables TK_FORGE_API_URL and TK_HARNESS_API_URL — Forge shows them"; exit 1; }
+          install -d -m 0711 "$TKI"
+          oidc="$(curl -fsS -H "authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=${TKH_CI_OIDC_AUDIENCE:-$FORGE_API_URL}" | jq -r .value)"
+          echo "::add-mask::$oidc"
+          # The answer carries the job's agent session (`credential`, forge_ags_…), the story, the approved
+          # plan, the answers, the models and the budget left: 0600, the runner's user only, never printed.
+          curl -fsS -X POST -H "authorization: Bearer $oidc" -H 'content-type: application/json' --data '{}' \
+            "$FORGE_API_URL/public/v1/implementation/jobs/$JOB_ID/claim" -o "$TKI/claim.json"
+          chmod 0600 "$TKI/claim.json"
+          echo "::add-mask::$(jq -r .credential "$TKI/claim.json")"
+          [ "$(jq -r .job.phase "$TKI/claim.json")" = "$PHASE" ] || { echo "::error::the claim is for another phase"; exit 1; }
+
+      - name: Install the harness CLI and Claude Code
+        run: |
+          set -euo pipefail
+          # The CLI the harness API serves to the job's session — the one of today's prompts — checked as
+          # install.sh checks it.
+          session="$(jq -r .credential "$TKI/claim.json")"
+          printf 'authorization: Bearer %s\n' "$session" | curl -fsS -H @- -D "$TKI/cli.headers" \
+            -o "$TKI/tk-harness" "$TKH_API_URL/v1/cli"
+          want="$(tr -d '\r' < "$TKI/cli.headers" | sed -n 's/^[Xx]-[Tt][Kk][Hh]-[Cc][Ll][Ii]-[Ss][Hh][Aa]256: *//p')"
+          [ -n "$want" ] && [ "$want" = "$(sha256sum "$TKI/tk-harness" | cut -d' ' -f1)" ] || { echo "::error::the CLI download is incomplete or altered"; exit 1; }
+          sudo install -m 0755 "$TKI/tk-harness" /usr/local/bin/tk-harness
+          echo "tk-harness $(tk-harness --version)"
+          sudo npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION" > /dev/null
+          [ "$(claude --version | cut -d' ' -f1)" = "$CLAUDE_CODE_VERSION" ] || { echo "::error::not the pinned Claude Code"; exit 1; }
+
+      # The job's folder, from the claim: the plugin Claude Code loads (the `implementation` profile's
+      # stubs) and the allow file of the hook (the commands docs/conventions.md declares, read here from
+      # the default branch as checked out), written now, before any code of the repository can change them.
+      - name: Prepare the job's folder
+        env:
+          TKH_CI_SESSION_FILE: ${{ github.workspace }}/../.tk-implement/claim.json
+        run: |
+          set -euo pipefail
+          tk-harness ci prepare --plugin "$TKI/plugin" --allow-file "$TKI/allowed-commands"
+
+      # Toolchains only — trusted, pinned actions, as the runner's user: the toolchains the
+      # apps of docs/conventions.md need. `tk-harness init delivery` fills this block from the
+      # repository's own files (.nvmrc, .node-version, package.json engines, .python-version,
+      # pyproject requires-python, go.mod, rust-toolchain.toml, .java-version or the build's
+      # toolchain, global.json, .ruby-version, .tool-versions, a Dockerfile's FROM) and leaves a
+      # step commented, saying so, when it cannot tell which version.
+      # If this repository already sets up GitHub Copilot's coding agent
+      # (.github/workflows/copilot-setup-steps.yml), its toolchain steps can be copied here as they
+      # are; its steps that run the repository's own code belong in "Install the dependencies" below.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version-file: .nvmrc }  # from .nvmrc
+
+      - name: Create the agent's user
+        run: |
+          set -euo pipefail
+          id -u "$AGENT_USER" > /dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash "$AGENT_USER"
+          sudo install -d -o "$AGENT_USER" -g "$AGENT_USER" -m 0700 "/home/$AGENT_USER/tmp"
+          # It reaches the checkout and works in it; the runner's user keeps working in it too.
+          sudo setfacl -m "u:$AGENT_USER:x" "$HOME" "$HOME/work" "$(dirname "$GITHUB_WORKSPACE")"
+          sudo setfacl -R -m "u:$AGENT_USER:rwX,u:$(id -un):rwX" "$GITHUB_WORKSPACE"
+          sudo find "$GITHUB_WORKSPACE" -type d -exec setfacl -m "d:u:$AGENT_USER:rwX,d:u:$(id -un):rwX" {} +
+          sudo git config --system --add safe.directory "$GITHUB_WORKSPACE"
+          # The scratch folder both users share — plans, reports, screenshots; never the claim.
+          install -d -m 0770 "$TKI/scratch"
+          sudo chgrp "$AGENT_USER" "$TKI/scratch"
+          setfacl -d -m "u:$AGENT_USER:rwX,u:$(id -un):rwX" "$TKI/scratch"
+          # Its git fetches the job's own copy of origin: no credential, no network. The push below
+          # goes to GitHub from a clean clone, never from this .git.
+          git init --quiet --bare "$TKI/origin.git"
+          git -c core.hooksPath=/dev/null push --quiet "$TKI/origin.git" "refs/remotes/origin/*:refs/heads/*" "^refs/remotes/origin/HEAD"
+          sudo chmod -R a+rX "$TKI/origin.git"
+          git remote set-url origin "$TKI/origin.git"
+          git config user.name "Forge quick-change executor"
+          git config user.email "tk-implement@users.noreply.github.com"
+          # Docker, if the focused tests need it: rootless, for the agent's user only — never the
+          # `docker` group, which is root. Uncomment and see Docker's rootless guide.
+          # sudo apt-get install -y --no-install-recommends uidmap dbus-user-session
+          # sudo -iu "$AGENT_USER" dockerd-rootless-setuptool.sh install
+
+      # The repository's code, as the agent's user: the install commands of docs/conventions.md. Adapt
+      # them to yours; keep them under `as-agent`.
+      - name: Install the dependencies
+        run: |
+          set -euo pipefail
+          as-agent() { sudo -n -u "$AGENT_USER" -- /usr/bin/env -i "PATH=/home/$AGENT_USER/bin:$PATH" "HOME=/home/$AGENT_USER" \
+            "TMPDIR=/home/$AGENT_USER/tmp" CI=true /bin/bash -c "$1"; }
+          found=""
+          if   [ -f pnpm-lock.yaml ];    then as-agent "corepack enable --install-directory ~/bin && ~/bin/pnpm install --frozen-lockfile"; found=1
+          elif [ -f package-lock.json ]; then as-agent "npm ci"; found=1
+          elif [ -f yarn.lock ];         then as-agent "corepack enable --install-directory ~/bin && ~/bin/yarn install --immutable"; found=1
+          fi
+          if [ -f uv.lock ];             then as-agent "pipx run uv sync --frozen"; found=1; fi
+          if [ -f go.sum ];              then as-agent "go mod download"; found=1; fi
+          if [ -f Cargo.lock ];          then as-agent "cargo fetch --locked"; found=1; fi
+          if [ -f Gemfile.lock ];        then as-agent "bundle config set --local path vendor/bundle && bundle config set --local frozen true && bundle install"; found=1; fi
+          if [ -n "$(find . -maxdepth 3 -name packages.lock.json -not -path './node_modules/*' -print -quit)" ]; then as-agent "dotnet restore --locked-mode"; found=1; fi
+          if   [ -x mvnw ];              then as-agent "./mvnw -B -q dependency:go-offline"; found=1
+          elif [ -x gradlew ];           then as-agent "./gradlew --no-daemon -q dependencies"; found=1
+          fi
+          [ -n "$found" ] || echo "No lockfile found: the agent installs what docs/conventions.md says."
+          sudo pkill -KILL -u "$AGENT_USER" || true
+
+      - name: Run the phase
+        id: phase
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}   # this step only
+          TKH_CI_SESSION_FILE: ${{ github.workspace }}/../.tk-implement/claim.json
+          TKH_CI_SCRATCH: ${{ github.workspace }}/../.tk-implement/scratch
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "0"   # no sandbox: the hook and the other user keep the key apart
+          DISABLE_AUTOUPDATER: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        run: |
+          set -euo pipefail
+          [ -n "$ANTHROPIC_API_KEY" ] || { echo "::error::no ANTHROPIC_API_KEY secret in this repository or organization"; exit 1; }
+          key="$(tk-harness ci job --field key)"
+          model="$(tk-harness ci job --field model)"
+          budget="$(tk-harness ci job --field budget-usd)"
+          # The hook is the CLI installed above, root's, at an absolute path: nothing the repository runs can change it.
+          hook="/usr/local/bin/tk-harness ci hook --workspace $GITHUB_WORKSPACE --user $AGENT_USER --home /home/$AGENT_USER"
+          hook="$hook --scratch $TKH_CI_SCRATCH --session-file $TKH_CI_SESSION_FILE --allow-file $TKI/allowed-commands"
+          # Claude Code lets a call through on any exit code but 2: a CLI that fails to even start (exit 1) must refuse too.
+          hook="$hook || exit 2"
+          jq -n --arg hook "$hook" '{
+            hooks: { PreToolUse: [ { matcher: "*", hooks: [ { type: "command", command: $hook, timeout: 30 } ] } ] },
+            sandbox: { enabled: false }
+          }' > "$TKI/settings.json"
+          # No user, project or local settings: the repository's .claude/ cannot add a hook of its own.
+          # The output stays in the job's folder; the log gets one line from `tk-harness ci finish`.
+          claude -p "/tk-quick-change $key" --model "$model" --max-budget-usd "$budget" \
+            --setting-sources "" --settings "$TKI/settings.json" --plugin-dir "$TKI/plugin" \
+            --output-format json > "$TKI/result.json" 2> "$TKI/claude.stderr" || echo "claude=$?" >> "$GITHUB_OUTPUT"
+          sudo pkill -KILL -u "$AGENT_USER" || true
+          tk-harness ci outcome >> "$GITHUB_OUTPUT"   # outcome=… and branch=…, as the agent's `ci end` recorded them
+
+      # The branch, pushed with the App's token, from a clean clone of the work (nothing of this
+      # checkout's .git config or hooks runs with the token). Only for an outcome that leaves commits.
+      - name: Push the branch
+        id: push
+        if: contains(fromJSON('["committed","questions","amended-plan","handoff"]'), steps.phase.outputs.outcome) && steps.phase.outputs.branch != ''
+        env:
+          BRANCH: ${{ steps.phase.outputs.branch }}
+          TKH_CI_SESSION_FILE: ${{ github.workspace }}/../.tk-implement/claim.json
+        run: |
+          set -euo pipefail
+          default="$(tk-harness ci job --field default-branch)"
+          [[ "$BRANCH" =~ ^[A-Za-z0-9._/-]+$ && "$BRANCH" != "$default" ]] || { echo "::error::not a branch this job may push"; exit 1; }
+          git clone --quiet --bare --no-local --branch "$BRANCH" "file://$GITHUB_WORKSPACE" "$TKI/push.git"
+          if git -C "$TKI/push.git" diff --name-only "$default...$BRANCH" | grep -q '^\.github/workflows/'; then
+            echo "::error::the change touches .github/workflows — not a quick change"; exit 1
+          fi
+          token="$(tk-harness ci push-token)"   # minted for this repository and job, revoked at its end
+          echo "::add-mask::$token"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)" \
+            git -C "$TKI/push.git" -c core.hooksPath=/dev/null push --quiet \
+            "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          echo "pushed=$BRANCH" >> "$GITHUB_OUTPUT"
+
+      # upload-artifact refuses a path with `..`, and a job-level env cannot read the runner context:
+      # the job's folder, resolved here.
+      - name: Resolve the job's folder
+        id: tki
+        if: always()
+        run: echo "tki=$(realpath -m "$TKI")" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the screenshots with the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: ${{ steps.tki.outputs.tki }}/scratch/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Always, even after a failure: the outcome, the usage and the push go to Forge; the log gets
+      # one line — phase, outcome, branch, cost.
+      - name: Report to Forge
+        if: always()
+        env:
+          TKH_CI_SESSION_FILE: ${{ github.workspace }}/../.tk-implement/claim.json
+          PUSHED: ${{ steps.push.outputs.pushed }}
+        run: |
+          status=0
+          if [ -s "$TKI/claim.json" ]; then tk-harness ci finish --result "$TKI/result.json" --pushed "${PUSHED:-}" || status=$?; fi
+          # Nothing of the job outlives it — on a self-hosted runner too: the claim, the prompts, the output.
+          sudo pkill -KILL -u "$AGENT_USER" || true
+          sudo rm -rf "$TKI"
+          exit "$status"

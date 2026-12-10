@@ -5,3 +5,5 @@ coverage/
 apps/api/data/db.json
 *.log
 .DS_Store
+# CodeGraph's index — local to each machine (tk-harness init delivery)
+.codegraph/

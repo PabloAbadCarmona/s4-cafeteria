@@ -22,6 +22,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tk-harness hook --relay 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -31,6 +40,18 @@
             "type": "command",
             "command": "tk-harness hook >/dev/null 2>&1 || true",
             "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tk-harness hook 2>/dev/null || true",
             "timeout": 10
           }
         ]
@@ -66,7 +87,13 @@
       "Bash(openspec status)",
       "Bash(openspec status *)",
       "Bash(openspec validate)",
-      "Bash(openspec validate *)"
+      "Bash(openspec validate *)",
+      "Bash(tk-harness host)",
+      "Bash(tk-harness host *)",
+      "Bash(tk-harness deliver wait)",
+      "Bash(tk-harness deliver wait *)",
+      "Bash(tk-harness deliver status)",
+      "Bash(tk-harness deliver status *)"
     ]
   }
 }

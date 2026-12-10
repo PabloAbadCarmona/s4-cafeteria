@@ -6,7 +6,9 @@ description: >
   statement tagged with the code it was read from, plus the Definition of Ready
   from the harness's standard. The code wins over any older document; what
   neither shows is "not decided". Writes no ADRs and changes no code. Use at
-  stage 1 of /tk-bootstrap on an existing-application repository.
+  stage 1 of /tk-bootstrap on an existing-application repository — and in
+  refresh mode from /tk-refresh-baseline, on any bootstrapped repository,
+  where it compares the baseline with the code and writes nothing.
 user-invocable: false
 ---
 

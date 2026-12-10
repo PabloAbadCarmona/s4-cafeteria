@@ -1,3 +1,5 @@
 {
-  "delivery": 4
+  "delivery": 17,
+  "openspec": "2.3.0",
+  "codegraph": "on"
 }
