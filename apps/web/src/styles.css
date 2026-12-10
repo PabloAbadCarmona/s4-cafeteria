@@ -234,6 +234,12 @@ h2 {
   color: #b91c1c;
 }
 
+.notice {
+  margin: 0 0 8px;
+  font-size: 0.9rem;
+  color: var(--brand);
+}
+
 .login {
   max-width: 360px;
   margin: 80px auto;
