@@ -37,6 +37,8 @@ See `proposal.md` for why. The behaviour as it is today, which this change must 
 **4. Tests: the scenarios are tested through `repeatOrder`, at that boundary, with no new dependency — the developer's choice (2026-12-10).** One test per scenario in `specs/ordering/spec.md`, named verbatim, in `apps/web/test/repeat.test.ts`, with a real menu object, no mocks. What a pure function cannot assert — the tab shown, that no order is registered, the notices clearing on the next cart change, the button absent without orders, the existing confirm flow and today's prices — is in `App`, `MyOrders` and `Cart` wiring and is verified by reading it at Gate 3 and by the developer running the feature. Each such scenario's test asserts the part of it the helper owns, and its test says in a comment which part is verified by running the app.
 *Alternatives considered with the developer:* jsdom + Testing Library (a new dependency); Playwright end-to-end (already installed for `capture`, but no end-to-end suite exists).
 
+> **Deviation:** Gate 3 rejected untested wiring scenarios; the developer chose jsdom + Testing Library (dev dependencies added to `apps/web`), and the wiring scenarios are tested by rendering `App` with `fetch` stubbed — see implementation.md, DEVIATIONS.
+
 ## Risks / Trade-offs
 
 - [The wiring scenarios have no automated test] → `/tk-implement-spec` lists them for the developer's run of the feature; Gate 3 reads the wiring against the spec.

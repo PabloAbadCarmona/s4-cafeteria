@@ -7,12 +7,13 @@ export type CartLines = Record<string, number>;
 interface Props {
   menu: Menu;
   lines: CartLines;
+  notices?: string[];
   onAdd: (itemId: string) => void;
   onRemove: (itemId: string) => void;
   onPlaced: () => void;
 }
 
-export function Cart({ menu, lines, onAdd, onRemove, onPlaced }: Props) {
+export function Cart({ menu, lines, notices = [], onAdd, onRemove, onPlaced }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -36,6 +37,13 @@ export function Cart({ menu, lines, onAdd, onRemove, onPlaced }: Props) {
   return (
     <aside className="cart">
       <h2>Tu pedido</h2>
+      <div role="status">
+        {notices.map((n) => (
+          <p key={n} className="notice">
+            {n}
+          </p>
+        ))}
+      </div>
       {entries.length === 0 ? (
         <p className="empty">Tu pedido está vacío.</p>
       ) : (

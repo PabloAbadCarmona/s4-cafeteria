@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { fetchMyOrders, type Menu, type Order } from "../api";
 import { formatPrice, statusLabel } from "../format";
 
-export function MyOrders({ menu }: { menu: Menu }) {
+export function MyOrders({ menu, onRepeat }: { menu: Menu; onRepeat: (order: Order) => void }) {
   const [orders, setOrders] = useState<Order[] | null>(null);
 
   useEffect(() => {
@@ -32,6 +32,9 @@ export function MyOrders({ menu }: { menu: Menu }) {
             <div className="order-total">
               {o.discountCents > 0 && <span className="discount">Combo −{formatPrice(o.discountCents)}</span>}
               <strong>{formatPrice(o.totalCents)}</strong>
+              <button className="link" onClick={() => onRepeat(o)}>
+                Repetir
+              </button>
             </div>
           </li>
         ))}
